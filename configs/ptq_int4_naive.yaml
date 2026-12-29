@@ -1,0 +1,35 @@
+experiment_name: ptq_int4_naive
+seed: 42
+
+model:
+  vocab_size: 4096
+  d_model: 384
+  n_layers: 10
+  n_heads: 6
+  d_ff: 1024
+  max_seq_len: 256
+  dropout: 0.0
+
+quant:
+  enabled: true
+  mode: ptq
+  w_bits: 4
+  a_bits: 4
+  use_hadamard: false
+  hadamard_block: 64
+  per_channel_weight: true
+  per_token_act: true
+
+train:
+  init_from: outputs/baseline_fp16_s42/ckpt_best.pt
+  batch_size: 64
+  grad_accum_steps: 2
+  max_steps: 0
+  lr: 0.0
+  min_lr: 0.0
+  warmup_steps: 0
+  weight_decay: 0.0
+  grad_clip: 1.0
+  eval_interval: 1
+  eval_iters: 40
+  use_amp: true

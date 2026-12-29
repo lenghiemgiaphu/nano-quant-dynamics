@@ -1,0 +1,35 @@
+experiment_name: baseline_fp16
+seed: 42
+
+model:
+  vocab_size: 4096
+  d_model: 384
+  n_layers: 10
+  n_heads: 6
+  d_ff: 1024
+  max_seq_len: 256
+  dropout: 0.0
+
+quant:
+  enabled: false
+  mode: none
+  w_bits: 16
+  a_bits: 16
+  use_hadamard: false
+  hadamard_block: 64
+  per_channel_weight: true
+  per_token_act: true
+
+train:
+  init_from: null
+  batch_size: 64
+  grad_accum_steps: 2
+  max_steps: 6000
+  lr: 6.0e-4
+  min_lr: 6.0e-5
+  warmup_steps: 300
+  weight_decay: 0.1
+  grad_clip: 1.0
+  eval_interval: 500
+  eval_iters: 40
+  use_amp: true
