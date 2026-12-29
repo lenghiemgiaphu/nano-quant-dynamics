@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Datasets & heavy checkpoints
+data/
+outputs/
+!outputs/.gitkeep
+*.bin
+*.pt
+*.pth
+
+outputs_smoke/
+report/
+
+# LaTeX build artifacts
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.bbl
+paper/*.blg
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.synctex.gz
+paper/*.pdf
+
+# OS / Editor
+.DS_Store
+.vscode/
