@@ -1,0 +1,310 @@
+% =============================================================
+%  nano-quant-dynamics -- technical report (two-column, ~4 pages)
+%  Compile on Overleaf with pdfLaTeX. Upload this file together
+%  with the figs/ folder (produced by scripts/plot_paper_figs.py).
+% =============================================================
+\documentclass[10pt,twocolumn,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=0.75in,columnsep=0.25in]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cleveref}
+
+% ---- helpers -------------------------------------------------
+% \tbd{} marks a number you still have to fill in from outputs/*.json
+\newcommand{\tbd}{\textcolor{red}{\textbf{??}}}
+% Shows a placeholder box if a figure file is missing, so the PDF always compiles
+\newcommand{\safefig}[2]{%
+  \IfFileExists{#2}{\includegraphics[width=#1]{#2}}{%
+    \fbox{\parbox[c][3.2cm][c]{0.9\linewidth}{\centering\small Missing figure:\\\texttt{#2}}}}}
+
+\title{\textbf{Quantization Dynamics of a Nano Language Model:\\
+Hadamard Rotations for 4-bit and 2-bit Quantization-Aware Training}}
+\author{Your Name\\
+\small Your School, Vietnam\\
+\small \texttt{github.com/your-username/nano-quant-dynamics}}
+\date{}
+
+\begin{document}
+\maketitle
+
+% =============================================================
+\begin{abstract}
+Low-bit quantization makes language models cheaper to store and run, but at 4 bits and below a few large activation outliers can ruin accuracy.
+I study this effect on a 19M-parameter decoder-only Transformer that I trained from scratch on TinyStories.
+I compare post-training quantization (PTQ), quantization-aware training (QAT) with learned step sizes, and QAT combined with a block-wise Fast Walsh--Hadamard Transform (FWHT) that rotates activations and weights before they are quantized.
+Beyond perplexity, I track how each method changes the network layer by layer: activation kurtosis, outlier ratio, the effective rank of hidden states, cosine similarity to the full-precision model, and the top Hessian eigenvalue of the loss.
+FWHT-QAT at W4A4 reaches a validation perplexity of \tbd{} against \tbd{} for the FP16 baseline and \tbd{} for naive QAT.
+It also lowers mean activation kurtosis from \tbd{} to \tbd{}, while adding only \tbd\% to the forward-pass FLOPs.
+All code, including the optimizer and the custom gradient rules, is written from scratch in PyTorch.
+\end{abstract}
+
+% =============================================================
+\section{Introduction}
+Large language models are expensive mainly because of memory.
+Storing weights in 4 bits instead of 16 cuts weight memory by about $4\times$.
+When activations are quantized as well, matrix multiplications can run on fast integer units.
+The difficulty is that Transformer activations are \emph{heavy-tailed}: a handful of channels hold values far larger than the rest~\cite{dettmers2022llmint8}.
+A uniform quantizer has to stretch its range to cover those outliers, so most of its levels go unused.
+
+Rotation methods such as QuaRot~\cite{ashkboos2024quarot}, QuIP\#~\cite{tseng2024quipsharp} and SpinQuant~\cite{liu2024spinquant} multiply activations and weights by an orthogonal matrix before quantizing them.
+This spreads outlier energy across many channels and leaves the layer's output unchanged in exact arithmetic.
+These methods are usually tested on billion-parameter models.
+The goal of this project is to make the same ideas \emph{observable} on a model small enough to train on a single free GPU, so that every component can be built and examined directly.
+
+\paragraph{Contributions.}
+\begin{itemize}\itemsep0pt
+  \item A from-scratch training stack: a Transformer with RMSNorm, RoPE and SwiGLU, an AdamW optimizer, and a fake-quantization layer with a custom straight-through backward pass for learned step sizes (LSQ~\cite{esser2020lsq}).
+  \item A block-wise FWHT in $\mathcal{O}(D\log B)$ that is applied inside each quantized linear layer.
+  \item A controlled ablation (FP16, PTQ, QAT, FWHT-QAT, W2A4) with layer-wise diagnostics: kurtosis, outlier ratio, effective rank~\cite{roy2007erank}, and the top Hessian eigenvalue computed with Hessian-vector products~\cite{yao2020pyhessian}.
+\end{itemize}
+
+% =============================================================
+\section{Method}
+
+\subsection{Model}
+The model, \textsc{NanoLLM}, is a pre-norm decoder-only Transformer with $L{=}10$ layers, width $d{=}384$, $6$ attention heads, a SwiGLU feed-forward block~\cite{shazeer2020glu} of width $1024$, RMSNorm~\cite{zhang2019rmsnorm}, and rotary position embeddings~\cite{su2021roformer}.
+It has a context length of 256 and a 4096-token byte-level BPE vocabulary.
+The input embedding and output head share weights, for 19.28M parameters in total.
+Each block has seven linear projections ($W_q,W_k,W_v,W_o,W_\text{gate},W_\text{up},W_\text{down}$), and all of them are quantized.
+The embedding/head and the norms stay in FP16.
+
+\subsection{Uniform symmetric quantization}
+For bit-width $b$, let $Q_n{=}{-}2^{b-1}$ and $Q_p{=}2^{b-1}{-}1$.
+Given a step size $s>0$,
+\begin{equation}
+  \hat{x} = s\cdot\operatorname{round}\!\big(\operatorname{clip}(x/s,\,Q_n,\,Q_p)\big).
+\end{equation}
+\textbf{Weights} use one \emph{learned} step size per output channel, initialised as $s_0 = 2\,\mathbb{E}|w|/\sqrt{Q_p}$ following LSQ~\cite{esser2020lsq}.
+\textbf{Activations} use a \emph{dynamic} per-token scale $s=\max_j|x_j|/Q_p$.
+
+\paragraph{Gradients.}
+Rounding has zero gradient almost everywhere.
+I therefore implement a custom \texttt{autograd.Function} that uses the straight-through estimator~\cite{bengio2013ste}.
+For the input, $\partial\hat{x}/\partial x = \mathbb{1}[Q_n\le x/s\le Q_p]$.
+For the step size,
+\begin{equation}
+  \frac{\partial \hat{x}}{\partial s}=
+  \begin{cases}
+    Q_n & x/s < Q_n,\\
+    Q_p & x/s > Q_p,\\
+    \operatorname{round}(x/s)-x/s & \text{otherwise}.
+  \end{cases}
+\end{equation}
+This step-size gradient is multiplied by $g=1/\sqrt{N\,Q_p}$, where $N$ is the number of elements that share the scale~\cite{esser2020lsq}.
+Unit tests check both gradients against values derived by hand.
+
+\subsection{Block-wise Hadamard rotation}
+Let $H_B$ be the normalised $B\times B$ Walsh--Hadamard matrix ($H_B H_B^\top = I$) and $R = I_{D/B}\otimes H_B$.
+Inside each quantized linear layer, the input and the weight are both rotated along the input dimension:
+\begin{equation}
+  y = Q_a(xR)\,Q_w(WR)^\top \;\approx\; xRR^\top W^\top = xW^\top .
+\end{equation}
+Without the quantizers the rotation cancels exactly, so only the quantization error changes.
+An outlier confined to one channel is spread evenly over the $B$ channels of its block, which brings the block's distribution closer to Gaussian (kurtosis~$\approx3$).
+I use $B{=}64$ and compute the transform with an in-place butterfly in $\mathcal{O}(D\log_2 B)$ operations per token rather than a dense $\mathcal{O}(D^2)$ matrix product.
+
+\subsection{Diagnostics}
+For the hidden state after every block, and for the input to $W_\text{down}$, I measure:
+\begin{itemize}\itemsep0pt
+  \item \textbf{Kurtosis} $\kappa=\mathbb{E}[(x-\mu)^4]/\sigma^4$ and the fraction of entries with $|x-\mu|>6\sigma$, before and after FWHT.
+  \item \textbf{Effective rank}~\cite{roy2007erank} $\operatorname{eRank}=\exp\!\big(-\sum_i p_i\log p_i\big)$ with $p_i=\sigma_i/\sum_j\sigma_j$ from the singular values of the centred hidden states. A drop signals representation collapse.
+  \item \textbf{Cosine similarity} between the quantized and FP16 hidden states.
+  \item \textbf{Top Hessian eigenvalue} $\lambda_{\max}$ (a measure of sharpness), estimated by 15 steps of power iteration on Hessian-vector products~\cite{yao2020pyhessian}. For this measurement the custom STE is replaced by a differentiable equivalent so that second derivatives exist.
+\end{itemize}
+
+% =============================================================
+\section{Experimental Setup}
+\paragraph{Data.}
+I use TinyStories~\cite{eldan2023tinystories}: the first 600k training stories and 10k validation stories, tokenised with a BPE tokenizer trained on 50k stories.
+
+\paragraph{Training.}
+All runs use AdamW~\cite{loshchilov2019adamw} ($\beta{=}(0.9,0.95)$, weight decay $0.1$, gradient clipping at $1.0$), mixed precision, and 32,768 tokens per step ($64\times2\times256$).
+The FP16 baseline trains for 6,000 steps with peak learning rate $6{\times}10^{-4}$ and cosine decay.
+Each QAT run starts from the best baseline checkpoint and fine-tunes for 3,000 steps (peak learning rate $3{\times}10^{-4}$, or $2{\times}10^{-4}$ for W2A4).
+PTQ calibrates on a single batch and performs no gradient updates.
+FWHT-QAT W4A4 is repeated with three seeds (42, 101, 202).
+
+\paragraph{Hardware.}
+All experiments run on one NVIDIA \tbd{} GPU (Kaggle) and take about \tbd{} hours in total.
+
+% =============================================================
+\section{Results}
+
+\begin{table}[t]
+\centering
+\small
+\caption{Validation perplexity and model size. Size counts packed linear weights with per-channel FP16 scales; the embedding and norms are stored in FP16. Mean $\pm$ std over 3 seeds where marked $^\dagger$.}
+\label{tab:main}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccc}
+\toprule
+Method & W/A & PPL $\downarrow$ & Size (MB) \\
+\midrule
+FP16 baseline      & 16/16 & \tbd & \tbd \\
+Naive PTQ          & 4/4   & \tbd & \tbd \\
+Naive QAT          & 4/4   & \tbd & \tbd \\
+FWHT-QAT$^\dagger$ & 4/4   & \tbd{} $\pm$ \tbd & \tbd \\
+FWHT-QAT           & 2/4   & \tbd & \tbd \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\small
+\caption{Layer-averaged diagnostics. $\kappa$: kurtosis of hidden states before and after FWHT; Cos: similarity to FP16; $\lambda_{\max}$: top Hessian eigenvalue.}
+\label{tab:dyn}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lccccc}
+\toprule
+Method & $\kappa_\text{raw}$ & $\kappa_\text{FWHT}$ & eRank & Cos & $\lambda_{\max}$ \\
+\midrule
+FP16       & \tbd & \tbd & \tbd & 1.000 & \tbd \\
+PTQ W4A4   & \tbd & \tbd & \tbd & \tbd  & \tbd \\
+QAT W4A4   & \tbd & \tbd & \tbd & \tbd  & \tbd \\
+FWHT W4A4  & \tbd & \tbd & \tbd & \tbd  & \tbd \\
+FWHT W2A4  & \tbd & \tbd & \tbd & \tbd  & \tbd \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\safefig{\columnwidth}{figs/loss_curve.pdf}
+\caption{Validation perplexity during training. QAT runs start from the FP16 checkpoint; PTQ appears as a single point.}
+\label{fig:loss}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\safefig{0.85\textwidth}{figs/layer_dynamics.pdf}
+\caption{\textbf{Left:} activation kurtosis per layer (log scale) for the residual stream and the SwiGLU input to $W_\text{down}$, before and after FWHT. The dotted line marks a Gaussian ($\kappa{=}3$). \textbf{Right:} effective rank of hidden states per layer for each method.}
+\label{fig:dyn}
+\end{figure*}
+
+\paragraph{Accuracy.}
+% TODO: write 3-5 sentences after the run. Suggested points:
+%  - How much does naive PTQ W4A4 hurt compared with FP16?
+%  - How much of that gap does QAT recover? And FWHT-QAT?
+%  - Is the FWHT gain larger than the seed-to-seed std?
+%  - Does W2A4 still produce sensible text?
+\Cref{tab:main} and \Cref{fig:loss} summarise accuracy.
+\textit{[Describe the results here.]}
+
+\paragraph{Outliers and kurtosis.}
+% TODO: Which layers have the highest kurtosis? Is the SwiGLU input
+% (the input to W_down) heavier-tailed than the residual stream? By how much does FWHT reduce it?
+\Cref{fig:dyn} (left) shows \textit{[describe]}.
+
+\paragraph{Representation and curvature.}
+% TODO: Does eRank fall for the quantized models, and in which layers?
+% Is lambda_max larger (sharper minimum) for naive QAT than for FWHT-QAT?
+\textit{[Describe eRank, cosine similarity and $\lambda_{\max}$ here.]}
+
+\paragraph{Cost.}
+FWHT adds \tbd\% to forward FLOPs (analytical count) and changes training throughput from \tbd{} to \tbd{} tokens/s on the GPU above.
+Packed INT4 weights take \tbd{} MB, compared with \tbd{} MB in FP16.
+
+% =============================================================
+\section{Limitations}
+\begin{itemize}\itemsep0pt
+  \item The quantization is \emph{simulated} (``fake quantization''). The speed numbers come from the simulated model; I do not use real integer kernels.
+  \item The model is small and TinyStories is a simple domain, so the outliers may be weaker than in billion-parameter LLMs~\cite{dettmers2022llmint8}.
+  \item Power iteration returns the eigenvalue with the largest \emph{magnitude}, which can be negative away from a minimum, and it uses one small batch.
+  \item Most configurations use a single seed.
+\end{itemize}
+
+% =============================================================
+\section{Conclusion}
+I built a complete, from-scratch pipeline for studying low-bit quantization in a small language model and used it to compare PTQ, QAT and Hadamard-rotated QAT.
+\textit{[One or two sentences on the main finding.]}
+Next steps are learned rotations as in SpinQuant~\cite{liu2024spinquant}, quantizing the KV cache, and running real INT4 kernels.
+
+\paragraph{Acknowledgements.}
+I wrote the model, the quantization layers, the training loop and the analysis.
+An AI assistant wrote the unit tests and helped tune memory use.
+Compute was provided by Kaggle.
+
+% =============================================================
+\small
+\begin{thebibliography}{99}\itemsep0pt
+
+\bibitem{ashkboos2024quarot}
+S.~Ashkboos, A.~Mohtashami, M.~L.~Croci, B.~Li, P.~Cameron, M.~Jaggi, D.~Alistarh, T.~Hoefler, and J.~Hensman.
+QuaRot: Outlier-free 4-bit inference in rotated LLMs.
+In \emph{NeurIPS}, 2024.
+
+\bibitem{bengio2013ste}
+Y.~Bengio, N.~L\'eonard, and A.~Courville.
+Estimating or propagating gradients through stochastic neurons for conditional computation.
+\emph{arXiv:1308.3432}, 2013.
+
+\bibitem{dettmers2022llmint8}
+T.~Dettmers, M.~Lewis, Y.~Belkada, and L.~Zettlemoyer.
+LLM.int8(): 8-bit matrix multiplication for transformers at scale.
+In \emph{NeurIPS}, 2022.
+
+\bibitem{eldan2023tinystories}
+R.~Eldan and Y.~Li.
+TinyStories: How small can language models be and still speak coherent English?
+\emph{arXiv:2305.07759}, 2023.
+
+\bibitem{esser2020lsq}
+S.~K.~Esser, J.~L.~McKinstry, D.~Bablani, R.~Appuswamy, and D.~S.~Modha.
+Learned step size quantization.
+In \emph{ICLR}, 2020.
+
+\bibitem{liu2024spinquant}
+Z.~Liu, C.~Zhao, I.~Fedorov, B.~Soran, D.~Choudhary, R.~Krishnamoorthi, V.~Chandra, Y.~Tian, and T.~Blankevoort.
+SpinQuant: LLM quantization with learned rotations.
+\emph{arXiv:2405.16406}, 2024.
+
+\bibitem{loshchilov2019adamw}
+I.~Loshchilov and F.~Hutter.
+Decoupled weight decay regularization.
+In \emph{ICLR}, 2019.
+
+\bibitem{roy2007erank}
+O.~Roy and M.~Vetterli.
+The effective rank: A measure of effective dimensionality.
+In \emph{EUSIPCO}, 2007.
+
+\bibitem{shazeer2020glu}
+N.~Shazeer.
+GLU variants improve transformer.
+\emph{arXiv:2002.05202}, 2020.
+
+\bibitem{su2021roformer}
+J.~Su, Y.~Lu, S.~Pan, A.~Murtadha, B.~Wen, and Y.~Liu.
+RoFormer: Enhanced transformer with rotary position embedding.
+\emph{arXiv:2104.09864}, 2021.
+
+\bibitem{tseng2024quipsharp}
+A.~Tseng, J.~Chee, Q.~Sun, V.~Kuleshov, and C.~De~Sa.
+QuIP\#: Even better LLM quantization with Hadamard incoherence and lattice codebooks.
+In \emph{ICML}, 2024.
+
+\bibitem{yao2020pyhessian}
+Z.~Yao, A.~Gholami, K.~Keutzer, and M.~W.~Mahoney.
+PyHessian: Neural networks through the lens of the Hessian.
+In \emph{IEEE Big Data}, 2020.
+
+\bibitem{zhang2019rmsnorm}
+B.~Zhang and R.~Sennrich.
+Root mean square layer normalization.
+In \emph{NeurIPS}, 2019.
+
+\end{thebibliography}
+
+\end{document}
