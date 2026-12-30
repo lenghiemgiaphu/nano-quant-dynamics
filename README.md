@@ -77,7 +77,7 @@ Main findings:
 - **The QAT models end up in flatter regions of the loss.** The top Hessian eigenvalue is 59.5 for FP16, 37.1 for naive QAT and 18.9 for FWHT-QAT. Effective rank stays within 1% of FP16, so the representations do not collapse.
 - **FLOPs underestimate the real cost.** FWHT adds 0.94% FLOPs, yet training runs 2.4× slower than naive QAT. My FWHT is unfused, and the slowdown comes from memory traffic.
 
-Limitations: the quantization is simulated (fake-quant), only FWHT-QAT W4A4 is repeated over seeds, and there is no naive W2A4 run to compare the 2-bit result against. Details are in [`paper/main.tex`](paper/main.tex).
+Limitations: the quantization is simulated (fake-quant), only FWHT-QAT W4A4 is repeated over seeds, and there is no naive W2A4 run to compare the 2-bit result against. Details are in [`paper/final_paper.pdf`](paper/final_paper.pdf).
 
 ## Credits
 
