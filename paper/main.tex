@@ -19,6 +19,7 @@
 \captionsetup{font=small,labelfont=bf}
 \usepackage[hidelinks]{hyperref}
 \usepackage{cleveref}
+\raggedbottom
 
 % ---- helpers -------------------------------------------------
 % \tbd{} marks a number you still have to fill in from outputs/*.json
@@ -28,12 +29,12 @@
   \IfFileExists{#2}{\includegraphics[width=#1]{#2}}{%
     \fbox{\parbox[c][3.2cm][c]{0.9\linewidth}{\centering\small Missing figure:\\\texttt{#2}}}}}
 
-\title{\textbf{Quantization Dynamics of a Nano Language Model:\\
-Hadamard Rotations for 4-bit and 2-bit Quantization-Aware Training}}
-\author{Your Name\\
-\small Your School, Vietnam\\
-\small \texttt{github.com/your-username/nano-quant-dynamics}}
-\date{}
+\title{\bfseries Quantization Dynamics of a Nano Language Model:\\ Hadamard Rotations for 4-bit and 2-bit Quantization-Aware Training}
+\author{%
+  Lê Nghiêm Gia Phú\\
+  \small VNU-HCM High School for the Gifted, Ho Chi Minh City, Viet Nam\\
+  \small \texttt{github.com/lenghiemgiaphu/nano-quant-dynamics}}
+\date{December 2026}
 
 \begin{document}
 \maketitle
@@ -94,9 +95,12 @@ Given a step size $s>0$,
 
 \paragraph{Gradients.}
 Rounding has zero gradient almost everywhere.
-I therefore implement a custom \texttt{autograd.Function} that uses the straight-through estimator~\cite{bengio2013ste}.
-For the input, $\partial\hat{x}/\partial x = \mathbb{1}[Q_n\le x/s\le Q_p]$.
-For the step size,
+I therefore implement a custom \texttt{autograd.\allowbreak Function} that uses the straight-through estimator~\cite{bengio2013ste}.
+For the input,
+\[
+  \frac{\partial\hat{x}}{\partial x} = \mathbf{1}[Q_n \le x/s \le Q_p],
+\]
+and for the step size,
 \begin{equation}
   \frac{\partial \hat{x}}{\partial s}=
   \begin{cases}
@@ -269,6 +273,7 @@ Compute was provided by Google Colab (free tier).
 % =============================================================
 \small
 \begin{thebibliography}{99}\itemsep0pt
+\raggedright
 
 \bibitem{ashkboos2024quarot}
 S.~Ashkboos, A.~Mohtashami, M.~L.~Croci, B.~Li, P.~Cameron, M.~Jaggi, D.~Alistarh, T.~Hoefler, and J.~Hensman.
