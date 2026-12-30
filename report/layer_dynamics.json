@@ -764,9 +764,9 @@
       "std_ppl": 0.0
     },
     "qat_int4_hadamard": {
-      "seeds_found": 1,
-      "mean_ppl": 4.902900234766048,
-      "std_ppl": 0.0
+      "seeds_found": 3,
+      "mean_ppl": 4.911571515825156,
+      "std_ppl": 0.01876474474488501
     }
   }
 }

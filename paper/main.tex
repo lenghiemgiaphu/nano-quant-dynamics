@@ -44,8 +44,8 @@ Low-bit quantization makes language models cheaper to store and run, but at 4 bi
 I study this effect on a 19M-parameter decoder-only Transformer that I trained from scratch on TinyStories.
 I compare post-training quantization (PTQ), quantization-aware training (QAT) with learned step sizes, and QAT combined with a block-wise Fast Walsh--Hadamard Transform (FWHT) that rotates activations and weights before they are quantized.
 Beyond perplexity, I track how each method changes the network layer by layer: activation kurtosis, outlier ratio, the effective rank of hidden states, cosine similarity to the full-precision model, and the top Hessian eigenvalue of the loss.
-At W4A4, FWHT-QAT reaches a validation perplexity of 4.90, against 4.72 for the FP16 baseline, 5.12 for naive QAT and 5.79 for PTQ.
-The rotation therefore cuts QAT's gap to full precision from 8.6\% to 3.9\%, and with 2-bit weights it still reaches 5.26 (+11.4\%) at a $5\times$ smaller weight footprint.
+At W4A4, FWHT-QAT reaches a validation perplexity of $4.91\pm0.02$ over three seeds, against 4.72 for the FP16 baseline, 5.12 for naive QAT and 5.79 for PTQ.
+The rotation therefore cuts QAT's gap to full precision from 8.6\% to 4.1\%, and with 2-bit weights it still reaches 5.26 (+11.4\%) at a $5\times$ smaller weight footprint.
 The diagnostics show where the outliers are.
 The residual stream is nearly Gaussian, whereas the input to the SwiGLU down-projection has a mean kurtosis of 86 (up to 272).
 FWHT reduces this to 4.7.
@@ -138,13 +138,12 @@ The FP16 baseline trains for 6,000 steps with peak learning rate $6{\times}10^{-
 Due to compute limits (free Colab T4), QAT fine-tuning is limited to 1,000 steps for every variant, peak learning rate $3{\times}10^{-4}$ ($2{\times}10^{-4}$ for W2A4), 100 warmup steps.
 PTQ performs no gradient updates: it keeps the LSQ initial step sizes and is evaluated directly.
 Validation perplexity is the mean over 40 batches of $64\times256$ tokens drawn with a fixed random seed.
-All reported runs use seed 42.
-A second FWHT-QAT W4A4 run (seed 101) was stopped after 300 of its 1,000 steps when the free GPU quota ran out.
-I use it only as a rough check of seed variance.
+All runs use seed 42, and the main method, FWHT-QAT W4A4, is repeated with seeds 101 and 202.
+The seed-101 run was interrupted at step 300 when the free GPU quota ran out and was resumed from its checkpoint.
 
 \paragraph{Hardware.}
 All experiments run on a single NVIDIA Tesla T4 GPU (15 GB VRAM) with 12.7 GB system RAM via Google Colab.
-Training took about 3.6 GPU-hours in total, measured from the logged throughput: 63 min for the baseline, 24 min for naive QAT, and 57 min for each FWHT-QAT run.
+Training took about 5.2 GPU-hours in total, measured from the logged throughput: 63 min for the baseline, 24 min for naive QAT, and 57 min for each of the four FWHT-QAT runs.
 
 % =============================================================
 \section{Results}
@@ -152,7 +151,7 @@ Training took about 3.6 GPU-hours in total, measured from the logged throughput:
 \begin{table}[t]
 \centering
 \small
-\caption{Validation perplexity, gap to FP16, packed model size (linear weights with per-channel FP16 scales; embedding and norms in FP16), and training throughput on a T4.}
+\caption{Validation perplexity, gap to FP16, packed model size (linear weights with per-channel FP16 scales; embedding and norms in FP16), and training throughput on a T4. FWHT-QAT W4A4 is the mean $\pm$ std over seeds 42, 101 and 202; the other rows are single runs (seed 42).}
 \label{tab:main}
 \setlength{\tabcolsep}{3pt}
 \begin{tabular}{lccccc}
@@ -162,7 +161,7 @@ Method & W/A & PPL $\downarrow$ & Gap & MB & tok/s \\
 FP16 baseline & 16/16 & 4.72 & --        & 38.55 & 52.2k \\
 Naive PTQ     & 4/4   & 5.79 & +22.8\%   & 12.09 & -- \\
 Naive QAT     & 4/4   & 5.12 & +8.6\%    & 12.09 & 22.8k \\
-FWHT-QAT      & 4/4   & \textbf{4.90} & \textbf{+3.9\%} & 12.09 & 9.6k \\
+FWHT-QAT      & 4/4   & \textbf{4.91}{\scriptsize$\pm$.02} & \textbf{+4.1\%} & 12.09 & 9.6k \\
 FWHT-QAT      & 2/4   & 5.26 & +11.4\%   & 7.66  & 9.6k \\
 \bottomrule
 \end{tabular}
@@ -171,7 +170,7 @@ FWHT-QAT      & 2/4   & 5.26 & +11.4\%   & 7.66  & 9.6k \\
 \begin{table}[t]
 \centering
 \small
-\caption{Layer-averaged diagnostics. $\kappa_\text{res}$: kurtosis of the residual stream. $\kappa_\text{down}$: kurtosis of the input to $W_\text{down}$, raw and after applying the $B{=}64$ FWHT to it as a diagnostic. Cos: cosine similarity to FP16 hidden states. $\lambda_{\max}$: top Hessian eigenvalue.}
+\caption{Layer-averaged diagnostics. $\kappa_\text{res}$: kurtosis of the residual stream. $\kappa_\text{down}$: kurtosis of the input to $W_\text{down}$, raw and after applying the $B{=}64$ FWHT to it as a diagnostic. Cos: cosine similarity to FP16 hidden states. $\lambda_{\max}$: top Hessian eigenvalue. All models are the seed-42 runs.}
 \label{tab:dyn}
 \setlength{\tabcolsep}{2.6pt}
 \begin{tabular}{lcccccc}
@@ -207,15 +206,15 @@ FWHT W2A4 & 3.52 & 91.0 & 4.83 & 313.1 & 0.911 & 29.4 \\
 \Cref{tab:main} and \Cref{fig:loss} summarise accuracy.
 Naive PTQ at W4A4 raises perplexity by 22.8\% (4.72$\to$5.79).
 One thousand steps of QAT recover most of this loss.
-Naive QAT ends at 5.12 (+8.6\%) and FWHT-QAT at 4.90 (+3.9\%), so the rotation removes more than half of the gap that naive QAT leaves.
-FWHT-QAT is also ahead from the beginning: after 100 steps it is at 5.19, against 5.46 for naive QAT.
+Naive QAT ends at 5.12 (+8.6\%) and FWHT-QAT at $4.91\pm0.02$ (+4.1\%), so the rotation removes more than half of the gap that naive QAT leaves.
+FWHT-QAT is also ahead from the beginning: after 100 steps all three seeds are at 5.18--5.19, against 5.46 for naive QAT.
 With 2-bit weights, FWHT-QAT reaches 5.26, which is better than 4-bit PTQ and only 0.14 above 4-bit naive QAT, while its weights are $5\times$ smaller than in FP16.
 All QAT curves were still decreasing slightly at step 1,000.
 
 \paragraph{Seed variance.}
-At step 300, the partial seed-101 run of FWHT-QAT W4A4 reaches 5.18, against 5.19 for seed 42.
-This difference of 0.01 is far smaller than the final 0.22 gap between naive QAT and FWHT-QAT, which suggests the gain is not seed noise.
-A proper estimate still needs complete runs with several seeds.
+The three FWHT-QAT W4A4 runs end at 4.903 (seed 42), 4.933 (seed 101) and 4.899 (seed 202), a standard deviation of 0.019.
+The 0.21 gap to naive QAT is about $11\times$ this spread, so the gain from the rotation is not seed noise.
+Naive QAT itself was run with one seed only, so this assumes its seed spread is of similar size.
 
 \paragraph{Where the outliers live.}
 The residual stream is close to Gaussian in every layer: $\kappa_\text{res}$ lies between 3.2 and 5.1, and almost no entries are beyond $6\sigma$ (\Cref{fig:dyn}, left).
@@ -251,16 +250,16 @@ At 2 bits, the FP16 embedding (3.1 MB) becomes the largest single component, at 
   \item The quantization is \emph{simulated} (``fake quantization''). The speed numbers come from the simulated model; I do not use real integer kernels.
   \item The model is small and TinyStories is a simple domain, so the outliers may be weaker than in billion-parameter LLMs~\cite{dettmers2022llmint8}.
   \item $\lambda_{\max}$ is estimated on a single batch of $4\times128$ tokens, and for the quantized models it is the curvature of the STE surrogate, not of the true piecewise-constant loss.
-  \item All results come from a single seed, and QAT is limited to 1,000 steps by the compute budget. A naive (unrotated) W2A4 run is missing, so the 2-bit result cannot be attributed to the rotation alone.
+  \item Only FWHT-QAT W4A4 is repeated over three seeds; the other methods use a single seed, and QAT is limited to 1,000 steps by the compute budget. A naive (unrotated) W2A4 run is missing, so the 2-bit result cannot be attributed to the rotation alone.
 \end{itemize}
 
 % =============================================================
 \section{Conclusion}
 I built a complete, from-scratch pipeline for studying low-bit quantization in a small language model and used it to compare PTQ, QAT and Hadamard-rotated QAT.
 In this model, the activation outliers sit almost entirely in the input to the SwiGLU down-projection.
-A fixed block Hadamard rotation is enough to shrink the W4A4 QAT perplexity gap from 8.6\% to 3.9\%, at under 1\% extra FLOPs.
+A fixed block Hadamard rotation is enough to shrink the W4A4 QAT perplexity gap from 8.6\% to 4.1\% (consistent across three seeds), at under 1\% extra FLOPs.
 The rotated model also lands in a flatter region of the loss.
-Next steps are: complete multi-seed runs and a naive W2A4 baseline; a fused FWHT kernel to close the throughput gap; learned rotations as in SpinQuant~\cite{liu2024spinquant}; quantizing the KV cache; and real INT4 kernels.
+Next steps are: multi-seed runs for every method and a naive W2A4 baseline; a fused FWHT kernel to close the throughput gap; learned rotations as in SpinQuant~\cite{liu2024spinquant}; quantizing the KV cache; and real INT4 kernels.
 
 \paragraph{Acknowledgements.}
 I wrote the model, the quantization layers, the training loop and the analysis.
