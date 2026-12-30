@@ -131,12 +131,12 @@ I use TinyStories~\cite{eldan2023tinystories}: the first 600k training stories a
 \paragraph{Training.}
 All runs use AdamW~\cite{loshchilov2019adamw} ($\beta{=}(0.9,0.95)$, weight decay $0.1$, gradient clipping at $1.0$), mixed precision, and 32,768 tokens per step ($64\times2\times256$).
 The FP16 baseline trains for 6,000 steps with peak learning rate $6{\times}10^{-4}$ and cosine decay.
-Each QAT run starts from the best baseline checkpoint and fine-tunes for 3,000 steps (peak learning rate $3{\times}10^{-4}$, or $2{\times}10^{-4}$ for W2A4).
+Each QAT run starts from the best baseline checkpoint and fine-tunes for 1,000 steps, peak learning rate $3{\times}10^{-4}$ ($2{\times}10^{-4}$ for W2A4), 100 warmup steps.
 PTQ calibrates on a single batch and performs no gradient updates.
 FWHT-QAT W4A4 is repeated with three seeds (42, 101, 202).
 
 \paragraph{Hardware.}
-All experiments run on one NVIDIA \tbd{} GPU (Kaggle) and take about \tbd{} hours in total.
+All experiments run on a single NVIDIA Tesla T4 GPU (15 GB VRAM) via Google Colab and take about \tbd{} hours in total.
 
 % =============================================================
 \section{Results}
