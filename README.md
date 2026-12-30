@@ -2,6 +2,18 @@
 
 How does a small Transformer change, layer by layer, when you squeeze it to **4-bit and 2-bit**? This project trains a 19M-parameter language model from scratch and compares several ways of quantizing it. Hadamard rotations (FWHT) are one of them.
 
+## Project structure
+
+```text
+├── configs/      # YAML configs for FP16, PTQ, and QAT runs
+├── notebooks/    # Executed Google Colab training & evaluation notebooks
+├── paper/        # LaTeX source for the technical paper
+├── results/      # Logged Colab metrics, JSON summaries, and figures
+├── scripts/      # CLI scripts for data prep and ablation runs
+├── src/          # Core Transformer, quantization, optimizer, and analysis code
+└── tests/        # Unit tests for STE gradients, FWHT, and HVP
+```
+
 ## What's inside
 
 | Component | File |
@@ -44,7 +56,7 @@ python scripts/prepare_data.py --out_dir data/tinystories
 bash scripts/run_ablation.sh
 ```
 
-Results go to `outputs/`: a `summary.json` for each run, plus `layer_dynamics.json` and `benchmark.json`. Figures go to `paper/figs/`. The results reported below are stored in `report/`.
+Local runs write to `outputs/` (`summary.json` per run, plus `layer_dynamics.json` and `benchmark.json`). The Colab artifacts and figures behind the numbers below are saved in [`results/`](results/).
 
 ## Results
 
