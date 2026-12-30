@@ -24,12 +24,12 @@ train:
   init_from: outputs/baseline_fp16_s42/ckpt_best.pt
   batch_size: 64
   grad_accum_steps: 2
-  max_steps: 3000
+  max_steps: 1000
   lr: 3.0e-4
   min_lr: 3.0e-5
-  warmup_steps: 200
+  warmup_steps: 100
   weight_decay: 0.1
   grad_clip: 1.0
-  eval_interval: 250
+  eval_interval: 100
   eval_iters: 40
   use_amp: true
