@@ -1,5 +1,3 @@
-import argparse
-import json
 import math
 import os
 import random
@@ -8,6 +6,8 @@ import time
 import numpy as np
 import torch
 import yaml
+import argparse
+import json
 
 from src.data import MemmapTokenLoader
 from src.layers.transformer import ModelConfig, NanoLLM
@@ -229,6 +229,7 @@ def main():
                 "history": history,
             }
             save_summary(summary_path, summary)
+            tmp_path = last_ckpt_path + ".tmp"
             torch.save({
                 "step": step,
                 "model": model.state_dict(),
@@ -238,7 +239,8 @@ def main():
                 "history": history,
                 "config": cfg,
                 "val_ppl": val_ppl,
-            }, last_ckpt_path)
+            }, tmp_path)
+            os.replace(tmp_path, last_ckpt_path)
 
     print(f"Done. Xịn nhất: val_ppl={math.exp(min(20.0, best_val)):.2f} đã lưu vào đây r {out_dir}")
 
