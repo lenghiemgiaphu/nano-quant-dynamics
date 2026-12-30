@@ -1,0 +1,20 @@
+{
+  "experiment": "ptq_int4_naive",
+  "seed": 42,
+  "git_hash": "8cb4100",
+  "gpu": "Tesla T4",
+  "params": 19275648,
+  "peak_vram_mb": 731.580928,
+  "best_val_loss": 1.7566731572151184,
+  "best_val_ppl": 5.793132459042297,
+  "history": [
+    {
+      "step": 0,
+      "train_loss": 1.7566731572151184,
+      "val_loss": 1.7566731572151184,
+      "val_ppl": 5.793132459042297,
+      "grad_norm": 0.0,
+      "tok_sec": 0.0
+    }
+  ]
+}
